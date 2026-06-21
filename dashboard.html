@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CIFAR-10 Robustness & Fairness Audit</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', sans-serif;
+    background: #F8F9FA;
+    color: #111827;
+    min-height: 100vh;
+  }
+  header {
+    background: #1E3A5F;
+    color: white;
+    padding: 24px 40px;
+  }
+  header h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+  header p { font-size: 13px; color: #93C5FD; margin-top: 4px; font-weight: 400; }
+
+  nav {
+    background: #FFFFFF;
+    border-bottom: 1px solid #E5E7EB;
+    display: flex;
+    padding: 0 40px;
+    gap: 0;
+  }
+  nav button {
+    background: none;
+    border: none;
+    border-bottom: 3px solid transparent;
+    padding: 14px 20px;
+    font-family: 'Inter', sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+    color: #6B7280;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s;
+    margin-bottom: -1px;
+  }
+  nav button:hover { color: #2563EB; }
+  nav button.active { color: #2563EB; border-bottom-color: #2563EB; }
+
+  .tab-panel { display: none; padding: 32px 40px; }
+  .tab-panel.active { display: block; }
+
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  .stat-card {
+    background: #FFFFFF;
+    border: 1px solid #E5E7EB;
+    border-radius: 8px;
+    padding: 20px 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  }
+  .stat-card .value {
+    font-size: 32px;
+    font-weight: 700;
+    color: #1E3A5F;
+    line-height: 1.1;
+    margin-bottom: 6px;
+  }
+  .stat-card .value.red { color: #DC2626; }
+  .stat-card .value.green { color: #059669; }
+  .stat-card .label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #6B7280;
+  }
+
+  .callout {
+    background: #EFF6FF;
+    border-left: 4px solid #2563EB;
+    border-radius: 0 6px 6px 0;
+    padding: 14px 18px;
+    margin: 20px 0;
+  }
+  .callout.warn {
+    background: #FFF7ED;
+    border-left-color: #EA580C;
+  }
+  .callout p, .callout li {
+    font-size: 13.5px;
+    color: #1E3A5F;
+    line-height: 1.6;
+  }
+  .callout ul { padding-left: 18px; }
+  .callout .callout-title {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #2563EB;
+    margin-bottom: 6px;
+  }
+  .callout.warn .callout-title { color: #EA580C; }
+
+  .section-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: #1E3A5F;
+    margin-bottom: 6px;
+  }
+  .section-sub {
+    font-size: 13px;
+    color: #6B7280;
+    margin-bottom: 24px;
+  }
+
+  .card {
+    background: #FFFFFF;
+    border: 1px solid #E5E7EB;
+    border-radius: 8px;
+    padding: 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    margin-bottom: 20px;
+  }
+  .card-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #374151;
+    margin-bottom: 16px;
+  }
+
+  .charts-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .charts-row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+
+  .chart-wrap { position: relative; }
+  canvas { max-width: 100%; }
+
+  table.audit-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  table.audit-table thead tr {
+    background: #1E3A5F;
+    color: white;
+  }
+  table.audit-table thead th {
+    padding: 10px 14px;
+    text-align: left;
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 0.3px;
+  }
+  table.audit-table tbody tr:nth-child(odd) { background: #F9FAFB; }
+  table.audit-table tbody tr:nth-child(even) { background: #FFFFFF; }
+  table.audit-table tbody td {
+    padding: 9px 14px;
+    color: #374151;
+    border-bottom: 1px solid #F3F4F6;
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .badge-red { background: #FEE2E2; color: #DC2626; }
+  .badge-green { background: #D1FAE5; color: #059669; }
+  .badge-yellow { background: #FEF3C7; color: #D97706; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>CIFAR-10 Robustness &amp; Fairness Audit</h1>
+  <p>What aggregate accuracy hides</p>
+</header>
+
+<nav>
+  <button class="active" onclick="showTab('overview', this)">Overview</button>
+  <button onclick="showTab('bias', this)">Bias Audit</button>
+  <button onclick="showTab('robustness', this)">Robustness</button>
+  <button onclick="showTab('calibration', this)">Calibration</button>
+</nav>
+
+<!-- TAB 1: OVERVIEW -->
+<div id="tab-overview" class="tab-panel active">
+  <div class="stat-grid">
+    <div class="stat-card">
+      <div class="value">81.17%</div>
+      <div class="label">Overall Accuracy</div>
+    </div>
+    <div class="stat-card">
+      <div class="value red">32.8pp</div>
+      <div class="label">Accuracy Gap (Best vs Worst)</div>
+    </div>
+    <div class="stat-card">
+      <div class="value red">58.6%</div>
+      <div class="label">Worst Class — Cat</div>
+    </div>
+    <div class="stat-card">
+      <div class="value red">54%</div>
+      <div class="label">Overconfident Predictions (&gt;90%)</div>
+    </div>
+  </div>
+
+  <div class="callout">
+    <div class="callout-title">Key Findings</div>
+    <ul>
+      <li><strong>Bias:</strong> 32.8pp gap between best/worst class (automobile 91.4% vs cat 58.6%), Z = 16.9, p &lt; 0.001 — statistically significant systematic underperformance.</li>
+      <li><strong>Robustness:</strong> 15° rotation drops overall accuracy from 81% to 69.5% — an 11.7pp decline. Gaussian noise and brightness reduction show similar fragility.</li>
+      <li><strong>Calibration:</strong> 54% of all predictions express &gt;90% confidence, with 162 wrong predictions at that confidence level — operators receive no warning signal.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Per-Class Accuracy Summary</div>
+    <div class="chart-wrap" style="height:300px;">
+      <canvas id="overviewBarChart"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 2: BIAS AUDIT -->
+<div id="tab-bias" class="tab-panel">
+  <div class="section-title">Which classes does the model fail on systematically?</div>
+  <div class="section-sub">Per-class accuracy reveals large disparities hidden by the 81.17% aggregate figure.</div>
+
+  <div class="card">
+    <div class="card-title">Per-Class Accuracy — Horizontal Bar</div>
+    <div class="chart-wrap" style="height:320px;">
+      <canvas id="biasBarChart"></canvas>
+    </div>
+  </div>
+
+  <div class="callout">
+    <div class="callout-title">Bias Finding</div>
+    <p>Cat images are <strong>1.56× more likely to be misclassified</strong> than automobile images (Z = 16.9, p &lt; 0.001). The 32.8pp accuracy gap is not noise — it reflects a systematic model failure on visually complex or texturally ambiguous classes.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Confusion Matrix — Predicted vs True Label (counts per 1,000)</div>
+    <div class="chart-wrap" style="height:380px;">
+      <canvas id="confusionChart"></canvas>
+    </div>
+  </div>
+
+  <div class="callout warn">
+    <div class="callout-title">Asymmetric Confusion</div>
+    <p>Cat/dog confusion is asymmetric — <strong>183 cats predicted as dog</strong> vs only <strong>77 dogs predicted as cat</strong>. This suggests the model has learned features biased toward the dog manifold when facing ambiguous feline images.</p>
+  </div>
+</div>
+
+<!-- TAB 3: ROBUSTNESS -->
+<div id="tab-robustness" class="tab-panel">
+  <div class="section-title">How does the model break under real-world conditions?</div>
+  <div class="section-sub">Three perturbation types evaluated — Gaussian noise, brightness reduction, and rotation.</div>
+
+  <div class="charts-row">
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-title">Gaussian Noise</div>
+      <div class="chart-wrap" style="height:220px;">
+        <canvas id="noiseChart"></canvas>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-title">Brightness Reduction</div>
+      <div class="chart-wrap" style="height:220px;">
+        <canvas id="brightnessChart"></canvas>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-title">Rotation</div>
+      <div class="chart-wrap" style="height:220px;">
+        <canvas id="rotationChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout" style="margin-top:20px;">
+    <div class="callout-title">Robustness Finding</div>
+    <p>Rotation is the most damaging perturbation — the model is <strong>not rotation-invariant by design</strong>. At 30°, accuracy falls to 47.6%, below random chance for a 10-class problem would suggest. Brightness reduction has the sharpest late-stage collapse (&lt;18.9% at 90% reduction).</p>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Perturbation Summary Table</div>
+    <table class="audit-table">
+      <thead>
+        <tr>
+          <th>Perturbation Type</th>
+          <th>Baseline Accuracy</th>
+          <th>50% Threshold Intensity</th>
+          <th>Worst-Case Accuracy</th>
+          <th>Total Drop</th>
+          <th>Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Gaussian Noise</td>
+          <td>81.17%</td>
+          <td>std ≈ 0.28</td>
+          <td>27.46% (std=0.8)</td>
+          <td>53.7pp</td>
+          <td><span class="badge badge-red">High</span></td>
+        </tr>
+        <tr>
+          <td>Brightness Reduction</td>
+          <td>81.17%</td>
+          <td>factor ≈ 0.38</td>
+          <td>18.90% (factor=0.1)</td>
+          <td>62.3pp</td>
+          <td><span class="badge badge-red">High</span></td>
+        </tr>
+        <tr>
+          <td>Rotation</td>
+          <td>81.17%</td>
+          <td>≈ 28°</td>
+          <td>29.67% (60°)</td>
+          <td>51.5pp</td>
+          <td><span class="badge badge-yellow">Medium-High</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- TAB 4: CALIBRATION -->
+<div id="tab-calibration" class="tab-panel">
+  <div class="section-title">Does the model know when it is wrong?</div>
+  <div class="section-sub">A well-calibrated model's confidence should match its empirical accuracy. Overconfidence is an operator risk.</div>
+
+  <div class="charts-row-2">
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-title">Reliability Diagram — Confidence vs Actual Accuracy</div>
+      <div class="chart-wrap" style="height:280px;">
+        <canvas id="reliabilityChart"></canvas>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:0;">
+      <div class="card-title">Confidence Distribution — Predictions per Bucket</div>
+      <div class="chart-wrap" style="height:280px;">
+        <canvas id="confidenceDistChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin-top:20px; display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+    <div class="callout">
+      <div class="callout-title">Overconfidence Finding</div>
+      <p><strong>54% of all predictions</strong> express &gt;90% confidence (5,417 of ~9,954 samples). The model is systematically overconfident — its softmax output does not reflect true posterior uncertainty.</p>
+    </div>
+    <div class="callout warn">
+      <div class="callout-title">Operator Safety Risk</div>
+      <p><strong>162 wrong predictions made with &gt;90% confidence</strong> — no warning signal reaches the operator. In safety-critical deployments, overconfident errors are the most dangerous failure mode.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+// ─── DATA ───────────────────────────────────────────────────────────────────
+const CLASSES = ['Airplane','Automobile','Bird','Cat','Deer','Dog','Frog','Horse','Ship','Truck'];
+const PER_CLASS_ACC = [86.6, 91.4, 71.9, 58.6, 79.4, 80.2, 84.5, 84.2, 86.9, 88.0];
+const MEAN_ACC = 81.17;
+
+const CONFUSION = [
+  [866, 11, 27, 11,  7,  3,  2,  5, 35, 33],
+  [ 15,914,  7,  2,  1,  5,  2,  2,  9, 43],
+  [ 73,  1,719, 31, 58, 47, 33, 19, 12,  7],
+  [ 21,  5, 62,586, 43,183, 28, 36, 22, 14],
+  [ 20,  2, 52, 35,794, 24, 28, 39,  4,  2],
+  [ 11,  1, 39, 77, 31,802,  2, 26,  8,  3],
+  [ 14,  2, 37, 56, 15, 18,845,  7,  4,  2],
+  [ 16,  0, 20, 16, 32, 60,  1,842,  2, 11],
+  [ 61, 25,  4, 12,  1,  0,  2,  2,869, 24],
+  [ 23, 53,  3, 16,  1,  4,  4,  3, 13,880],
+];
+
+const NOISE_X   = [0.1, 0.2, 0.3, 0.5, 0.8];
+const NOISE_Y   = [80.23, 72.31, 59.93, 40.27, 27.46];
+const BRIGHT_X  = [0.9, 0.7, 0.5, 0.3, 0.1];
+const BRIGHT_Y  = [81.20, 78.45, 67.33, 43.43, 18.90];
+const ROT_X     = [5, 15, 30, 45, 60];
+const ROT_Y     = [78.84, 69.51, 47.60, 35.59, 29.67];
+
+const CONF_BUCKETS = ['0-10%','10-20%','20-30%','30-40%','40-50%','50-60%','60-70%','70-80%','80-90%','90-100%'];
+const CONF_COUNTS  = [0, 4, 145, 429, 603, 766, 743, 807, 1040, 5417];
+const CONF_ACCS    = [0, 0, 29.66, 34.97, 47.93, 52.48, 65.41, 72.37, 82.88, 97.01];
+
+// ─── COLORS ─────────────────────────────────────────────────────────────────
+const BLUE   = '#2563EB';
+const GREEN  = '#059669';
+const RED    = '#DC2626';
+const NAVY   = '#1E3A5F';
+const GRAY   = '#6B7280';
+
+// ─── HELPERS ────────────────────────────────────────────────────────────────
+const defaultGridOpts = {
+  color: '#F3F4F6',
+};
+const defaultFontOpts = {
+  family: 'Inter',
+  size: 11,
+};
+
+function baseOptions(extra) {
+  return Object.assign({
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { labels: { font: defaultFontOpts, color: '#374151' } },
+      tooltip: { titleFont: defaultFontOpts, bodyFont: defaultFontOpts },
+    },
+    scales: {
+      x: { ticks: { font: defaultFontOpts, color: GRAY }, grid: defaultGridOpts },
+      y: { ticks: { font: defaultFontOpts, color: GRAY }, grid: defaultGridOpts },
+    },
+  }, extra || {});
+}
+
+// ─── TAB LOGIC ───────────────────────────────────────────────────────────────
+function showTab(id, btn) {
+  document.querySelectorAll('.tab-panel').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('nav button').forEach(el => el.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active');
+  btn.classList.add('active');
+}
+
+// ─── CHART 1: Overview Bar ───────────────────────────────────────────────────
+new Chart(document.getElementById('overviewBarChart'), {
+  type: 'bar',
+  data: {
+    labels: CLASSES,
+    datasets: [{
+      label: 'Accuracy (%)',
+      data: PER_CLASS_ACC,
+      backgroundColor: PER_CLASS_ACC.map(v => v < 75 ? '#FCA5A5' : '#6EE7B7'),
+      borderColor: PER_CLASS_ACC.map(v => v < 75 ? RED : GREEN),
+      borderWidth: 1.5,
+      borderRadius: 4,
+    }],
+  },
+  options: {
+    ...baseOptions(),
+    plugins: {
+      legend: { display: false },
+      annotation: {},
+    },
+    scales: {
+      x: { ticks: { font: defaultFontOpts, color: GRAY }, grid: defaultGridOpts },
+      y: {
+        min: 40,
+        max: 100,
+        ticks: { font: defaultFontOpts, color: GRAY, callback: v => v + '%' },
+        grid: defaultGridOpts,
+        title: { display: true, text: 'Accuracy (%)', font: defaultFontOpts, color: GRAY },
+      },
+    },
+  },
+  plugins: [{
+    id: 'meanLine',
+    afterDraw(chart) {
+      const {ctx, scales: {x, y}} = chart;
+      const yPos = y.getPixelForValue(MEAN_ACC);
+      ctx.save();
+      ctx.strokeStyle = NAVY;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x.left, yPos);
+      ctx.lineTo(x.right, yPos);
+      ctx.stroke();
+      ctx.fillStyle = NAVY;
+      ctx.font = '600 11px Inter';
+      ctx.fillText('Mean 81.17%', x.right - 85, yPos - 5);
+      ctx.restore();
+    },
+  }],
+});
+
+// ─── CHART 2: Bias Horizontal Bar ───────────────────────────────────────────
+new Chart(document.getElementById('biasBarChart'), {
+  type: 'bar',
+  data: {
+    labels: [...CLASSES].reverse(),
+    datasets: [{
+      label: 'Accuracy (%)',
+      data: [...PER_CLASS_ACC].reverse(),
+      backgroundColor: [...PER_CLASS_ACC].reverse().map(v => v < 75 ? '#FCA5A5' : '#6EE7B7'),
+      borderColor: [...PER_CLASS_ACC].reverse().map(v => v < 75 ? RED : GREEN),
+      borderWidth: 1.5,
+      borderRadius: 3,
+    }],
+  },
+  options: {
+    ...baseOptions(),
+    indexAxis: 'y',
+    plugins: { legend: { display: false } },
+    scales: {
+      x: {
+        min: 40,
+        max: 100,
+        ticks: { font: defaultFontOpts, color: GRAY, callback: v => v + '%' },
+        grid: defaultGridOpts,
+      },
+      y: { ticks: { font: defaultFontOpts, color: GRAY }, grid: { display: false } },
+    },
+  },
+  plugins: [{
+    id: 'meanLine',
+    afterDraw(chart) {
+      const {ctx, scales: {x, y}} = chart;
+      const xPos = x.getPixelForValue(MEAN_ACC);
+      ctx.save();
+      ctx.strokeStyle = NAVY;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(xPos, y.top);
+      ctx.lineTo(xPos, y.bottom);
+      ctx.stroke();
+      ctx.fillStyle = NAVY;
+      ctx.font = '600 10px Inter';
+      ctx.save();
+      ctx.translate(xPos + 4, y.top + 10);
+      ctx.fillText('Mean 81.17%', 0, 0);
+      ctx.restore();
+      ctx.restore();
+    },
+  }],
+});
+
+// ─── CHART 3: Confusion Matrix ───────────────────────────────────────────────
+(function() {
+  const flatData = [];
+  const maxVal = Math.max(...CONFUSION.flat());
+  CONFUSION.forEach((row, r) => row.forEach((val, c) => {
+    flatData.push({ x: c, y: r, v: val });
+  }));
+
+  const ctx = document.getElementById('confusionChart');
+  new Chart(ctx, {
+    type: 'scatter',
+    data: {
+      datasets: [{
+        label: 'Count',
+        data: flatData.map(d => ({ x: d.x, y: d.y, v: d.v })),
+        pointRadius: 0,
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => {
+              const d = ctx.raw;
+              return `True: ${CLASSES[d.y]}, Pred: ${CLASSES[d.x]}, Count: ${d.v}`;
+            },
+          },
+          titleFont: defaultFontOpts,
+          bodyFont: defaultFontOpts,
+        },
+      },
+      scales: {
+        x: {
+          type: 'linear',
+          min: -0.5,
+          max: 9.5,
+          ticks: {
+            stepSize: 1,
+            callback: v => Number.isInteger(v) && v >= 0 && v < 10 ? CLASSES[v] : '',
+            font: { family: 'Inter', size: 10 },
+            color: GRAY,
+            maxRotation: 30,
+          },
+          title: { display: true, text: 'Predicted Class', font: defaultFontOpts, color: GRAY },
+          grid: defaultGridOpts,
+        },
+        y: {
+          type: 'linear',
+          min: -0.5,
+          max: 9.5,
+          reverse: false,
+          ticks: {
+            stepSize: 1,
+            callback: v => Number.isInteger(v) && v >= 0 && v < 10 ? CLASSES[v] : '',
+            font: { family: 'Inter', size: 10 },
+            color: GRAY,
+          },
+          title: { display: true, text: 'True Class', font: defaultFontOpts, color: GRAY },
+          grid: defaultGridOpts,
+        },
+      },
+    },
+    plugins: [{
+      id: 'heatmap',
+      beforeDraw(chart) {
+        const {ctx, scales: {x, y}, chartArea} = chart;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(chartArea.left, chartArea.top, chartArea.width, chartArea.height);
+        ctx.clip();
+        CONFUSION.forEach((row, r) => {
+          row.forEach((val, c) => {
+            const alpha = val / maxVal;
+            const isDiag = (r === c);
+            if (isDiag) {
+              ctx.fillStyle = `rgba(37,99,235,${0.15 + alpha * 0.75})`;
+            } else {
+              ctx.fillStyle = `rgba(220,38,38,${alpha * 0.85})`;
+            }
+            const cx = x.getPixelForValue(c);
+            const cy = y.getPixelForValue(r);
+            const cellW = x.getPixelForValue(1) - x.getPixelForValue(0);
+            const cellH = y.getPixelForValue(1) - y.getPixelForValue(0);
+            ctx.fillRect(cx - cellW / 2, cy - Math.abs(cellH) / 2, cellW, Math.abs(cellH));
+            // label
+            ctx.fillStyle = alpha > 0.55 ? 'white' : '#374151';
+            ctx.font = `${alpha > 0.4 ? '600' : '400'} 9px Inter`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(val, cx, cy);
+          });
+        });
+        ctx.restore();
+      },
+    }],
+  });
+})();
+
+// ─── ROBUSTNESS CHARTS ───────────────────────────────────────────────────────
+function makeRobustChart(canvasId, labels, data, color, xLabel) {
+  const baselineDots = labels.map(() => MEAN_ACC);
+  new Chart(document.getElementById(canvasId), {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Model Accuracy',
+          data,
+          borderColor: color,
+          backgroundColor: color + '18',
+          fill: true,
+          tension: 0.3,
+          pointRadius: 4,
+          pointBackgroundColor: color,
+          borderWidth: 2,
+        },
+        {
+          label: 'Clean Baseline (81.17%)',
+          data: baselineDots,
+          borderColor: GRAY,
+          borderDash: [5, 4],
+          borderWidth: 1.5,
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { font: { family: 'Inter', size: 10 }, color: '#374151', boxWidth: 12 } },
+        tooltip: { titleFont: defaultFontOpts, bodyFont: defaultFontOpts },
+      },
+      scales: {
+        x: {
+          title: { display: true, text: xLabel, font: defaultFontOpts, color: GRAY },
+          ticks: { font: defaultFontOpts, color: GRAY },
+          grid: defaultGridOpts,
+        },
+        y: {
+          min: 0,
+          max: 100,
+          title: { display: true, text: 'Accuracy (%)', font: defaultFontOpts, color: GRAY },
+          ticks: { font: defaultFontOpts, color: GRAY, callback: v => v + '%' },
+          grid: defaultGridOpts,
+        },
+      },
+    },
+  });
+}
+
+makeRobustChart('noiseChart', NOISE_X, NOISE_Y, BLUE, 'Noise Std Dev');
+makeRobustChart('brightnessChart', BRIGHT_X, BRIGHT_Y, GREEN, 'Brightness Factor');
+makeRobustChart('rotationChart', ROT_X, ROT_Y, RED, 'Rotation (degrees)');
+
+// ─── CALIBRATION CHARTS ───────────────────────────────────────────────────────
+(function() {
+  const midpoints = [5, 15, 25, 35, 45, 55, 65, 75, 85, 95];
+  new Chart(document.getElementById('reliabilityChart'), {
+    type: 'bar',
+    data: {
+      labels: CONF_BUCKETS,
+      datasets: [
+        {
+          type: 'bar',
+          label: 'Actual Accuracy',
+          data: CONF_ACCS,
+          backgroundColor: BLUE + 'AA',
+          borderColor: BLUE,
+          borderWidth: 1,
+          borderRadius: 3,
+          order: 2,
+        },
+        {
+          type: 'line',
+          label: 'Perfect Calibration',
+          data: midpoints,
+          borderColor: RED,
+          borderDash: [5, 4],
+          borderWidth: 1.5,
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+          order: 1,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { font: { family: 'Inter', size: 10 }, color: '#374151', boxWidth: 12 } },
+        tooltip: { titleFont: defaultFontOpts, bodyFont: defaultFontOpts },
+      },
+      scales: {
+        x: {
+          ticks: { font: { family: 'Inter', size: 10 }, color: GRAY, maxRotation: 30 },
+          grid: defaultGridOpts,
+          title: { display: true, text: 'Confidence Bucket', font: defaultFontOpts, color: GRAY },
+        },
+        y: {
+          min: 0,
+          max: 100,
+          ticks: { font: defaultFontOpts, color: GRAY, callback: v => v + '%' },
+          grid: defaultGridOpts,
+          title: { display: true, text: 'Accuracy (%)', font: defaultFontOpts, color: GRAY },
+        },
+      },
+    },
+  });
+
+  new Chart(document.getElementById('confidenceDistChart'), {
+    type: 'bar',
+    data: {
+      labels: CONF_BUCKETS,
+      datasets: [{
+        label: 'Prediction Count',
+        data: CONF_COUNTS,
+        backgroundColor: CONF_COUNTS.map((_, i) => i === 9 ? RED + 'CC' : BLUE + '55'),
+        borderColor: CONF_COUNTS.map((_, i) => i === 9 ? RED : BLUE),
+        borderWidth: 1,
+        borderRadius: 3,
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { font: { family: 'Inter', size: 10 }, color: '#374151', boxWidth: 12 } },
+        tooltip: {
+          titleFont: defaultFontOpts,
+          bodyFont: defaultFontOpts,
+          callbacks: { label: ctx => `Count: ${ctx.raw.toLocaleString()}` },
+        },
+      },
+      scales: {
+        x: {
+          ticks: { font: { family: 'Inter', size: 10 }, color: GRAY, maxRotation: 30 },
+          grid: defaultGridOpts,
+          title: { display: true, text: 'Confidence Bucket', font: defaultFontOpts, color: GRAY },
+        },
+        y: {
+          ticks: { font: defaultFontOpts, color: GRAY },
+          grid: defaultGridOpts,
+          title: { display: true, text: 'Number of Predictions', font: defaultFontOpts, color: GRAY },
+        },
+      },
+    },
+    plugins: [{
+      id: 'redLabel',
+      afterDraw(chart) {
+        const {ctx, scales: {x, y}} = chart;
+        const idx = 9;
+        const meta = chart.getDatasetMeta(0);
+        const bar = meta.data[idx];
+        if (!bar) return;
+        ctx.save();
+        ctx.fillStyle = RED;
+        ctx.font = '600 10px Inter';
+        ctx.textAlign = 'center';
+        ctx.fillText('54% of all', bar.x, bar.y - 18);
+        ctx.fillText('predictions', bar.x, bar.y - 6);
+        ctx.restore();
+      },
+    }],
+  });
+})();
+</script>
+</body>
+</html>

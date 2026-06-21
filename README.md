@@ -1,5 +1,12 @@
 # CIFAR-10 Robustness & Fairness Audit
 
+## Live Dashboard
+**[https://diyaboop.github.io/cifar10-audit/dashboard.html](https://diyaboop.github.io/cifar10-audit/dashboard.html)**
+
+Interactive audit findings — bias, robustness, and calibration in one place.
+
+---
+
 ## What this is
 Most CIFAR-10 projects stop at accuracy. This one asks harder questions:
 - Which classes does the model fail on systematically?
